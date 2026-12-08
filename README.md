@@ -61,8 +61,8 @@ itue301-exam-24dce015-A/
 1. Create a free MongoDB Atlas cluster (or start a local MongoDB instance) and obtain your connection string.
 2. Create `backend/.env` using `.env.example` as a reference:
    ```env
-   MONGO_URI=mongodb+srv://<username>:<password>@cluster0.mongodb.net/medislot?retryWrites=true&w=majority
-   JWT_SECRET=your_jwt_secret_here
+   MONGO_URI=your_mongodb_connection_string
+   JWT_SECRET=your_jwt_secret
    PORT=5000
    ```
 3. Create `frontend/.env` using `frontend/.env.example`:
@@ -116,19 +116,19 @@ Measured using `npm run build` (`vite build`) before and after switching `Doctor
 
 ## In-Memory Caching Response Time Comparison (Task 5b)
 
-Measured for `GET /api/v1/doctors` (`node-cache`, 60-second TTL, invalidated on `PATCH /api/v1/doctors/:id`):
+Measured against `GET /api/v1/doctors` (`node-cache`, 60-second TTL, invalidated on `PATCH /api/v1/doctors/:id`):
 
 | Request # | Cache MISS (`X-Cache: MISS`) | Cache HIT (`X-Cache: HIT`) |
 | --- | --- | --- |
-| Run 1 | `344.18 ms` | `3.85 ms` |
-| Run 2 | `86.71 ms` | `5.88 ms` |
-| Run 3 | `512.16 ms` | `17.83 ms` |
-| **Average** | **`314.35 ms`** | **`9.19 ms`** |
+| Run 1 | `120.75 ms` | `2.45 ms` |
+| Run 2 | `88.12 ms` | `11.56 ms` |
+| Run 3 | `91.19 ms` | `5.24 ms` |
+| **Average** | **`100.02 ms`** | **`6.42 ms`** |
 
-Serving `GET /api/v1/doctors` from in-memory `node-cache` avoids the remote MongoDB Atlas query and network round-trip, reducing average response time by ~97% (`314.35 ms` down to `9.19 ms`).
+Serving `GET /api/v1/doctors` from in-memory `node-cache` avoids the remote MongoDB Atlas query and network round-trip, reducing average response time by ~94% (`100.02 ms` down to `6.42 ms`).
 
 ---
 
 ## Scaling Analysis (Task 5d)
 
-When running 3 backend instances behind a load balancer, in-memory `node-cache` diverges across instances because `PATCH /api/v1/doctors/:id` only invalidates the cache on the single instance that receives it, leaving the other 2 serving stale data—replace it with a shared **Redis** cache. Similarly, an in-process `EventEmitter` only triggers listeners on the originating instance and loses the 2-second reminder job if that process restarts—replace it with a persistent message queue such as **BullMQ (Redis)** or **RabbitMQ**. Finally, an application-level `findOne` + `create` clash check has a race condition across instances if two patients book the same slot concurrently—enforce a MongoDB **unique partial compound index** (`{ doctorId: 1, date: 1, timeSlot: 1 }` where `status !== 'cancelled'`) as the atomic source of truth. Externalizing cache, job state, and concurrency locks keeps every backend instance truly **stateless**, allowing horizontal scaling behind any load balancer.
+When running 3 backend instances behind a load balancer, in-memory `node-cache` diverges across instances because `PATCH /api/v1/doctors/:id` only invalidates the cache on the single instance that receives it, leaving the other 2 serving stale data—replace it with a shared **Redis** cache. Similarly, an in-process `EventEmitter` only triggers listeners on the originating instance and loses the 2-second reminder job if that process restarts—replace it with a persistent message queue such as **BullMQ (Redis)** or **RabbitMQ**. Finally, an application-level `findOne` + `create` clash check has a race condition across instances if two patients book the same slot concurrently—enforce a MongoDB **unique partial compound index** on `{ doctorId: 1, date: 1, timeSlot: 1 }` using `partialFilterExpression: { status: { $in: ['booked', 'checked-in', 'in-consultation', 'completed'] } }` (since MongoDB partial indexes do not support `$ne`) as the atomic source of truth. Externalizing cache, job state, and concurrency locks keeps every backend instance truly **stateless**, allowing horizontal scaling behind any load balancer.
